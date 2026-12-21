@@ -67,6 +67,67 @@ int queue_pop(Queue *qu, double *t_arrival)
     return 1;
 }
 
+typedef struct {
+    long   n_sent_ok;
+    long   n_retrans;
+    long   n_rx_new;
+    long   n_rx_dup;
+    long   n_drop_full;
+    double t_busy;
+    double t_end;
+} SimResult;
+
+SimResult simulate(double p, long n_packets)
+{
+    SimResult r = {0};
+    Queue qu;
+    queue_init(&qu);
+    double t = 0.0;
+    double next_arrival = exp_interval(LAMBDA_PER_MS);
+    double t_arr;
+    int tx_seq = 0;
+    int rx_expected = 0;
+    while (r.n_sent_ok < n_packets) {
+        while (next_arrival <= t) {
+            if (!queue_push(&qu, next_arrival)) {
+                r.n_drop_full++;
+            }
+            next_arrival += exp_interval(LAMBDA_PER_MS);
+        }
+        if (qu.count == 0) {
+            t = next_arrival;
+            continue;
+        }
+        queue_pop(&qu, &t_arr);
+        int got_ack = 0;
+        while (!got_ack) {
+            if (!is_lost(p)) {
+                if (tx_seq == rx_expected) {
+                    r.n_rx_new++;
+                    rx_expected = 1 - rx_expected;
+                } else {
+                    r.n_rx_dup++;
+                }
+                if (!is_lost(p)) {
+                    got_ack = 1;
+                }
+            }
+            if (got_ack) {
+                t += T_CYCLE_MS;
+                r.t_busy += T_CYCLE_MS;
+            } else {
+                t += TIMEOUT_MS;
+                r.t_busy += TIMEOUT_MS;
+                r.n_retrans++;
+            }
+        }
+        r.n_sent_ok++;
+        tx_seq = 1 - tx_seq;
+    }
+    r.t_end = t;
+    return r;
+}
+
 double theory_retrans(double p)
 {
     double q = (1.0 - p) * (1.0 - p);
@@ -85,42 +146,21 @@ int main(void)
 
     const double p_list[] = {0.0, 1e-3, 1e-2};
     const int n_p = (int)(sizeof(p_list) / sizeof(p_list[0]));
+    const long N_PACKETS = 100000;
 
-    printf("T_f = %.2f ms, T_a = %.2f ms, T = %.2f ms, timeout = %.1f ms\n\n", T_F_MS, T_A_MS, T_CYCLE_MS, TIMEOUT_MS);
-    printf("    p    | Truyen lai TB | U ly thuyet | Overhead\n");
-    printf("---------+---------------+-------------+---------\n");
+    printf("T_f = %.2f ms, T_a = %.2f ms, T = %.2f ms, timeout = %.1f ms, N = %ld goi\n\n", T_F_MS, T_A_MS, T_CYCLE_MS, TIMEOUT_MS, N_PACKETS);
+    printf("    p    | Truyen lai TB (MP / LT) |   U (MP / LT)   | Overhead MP\n");
+    printf("---------+-------------------------+-----------------+------------\n");
+
     for (int i = 0; i < n_p; i++) {
         double p = p_list[i];
-        double U = theory_U(p);
-        printf(" %7.0e |    %8.4f   |   %6.2f %%  | %6.2f %%\n", p, theory_retrans(p), U * 100.0, (1.0 - U) * 100.0);
+        SimResult r = simulate(p, N_PACKETS);
+
+        double retrans_sim = (double)r.n_retrans / r.n_sent_ok;
+        double U_sim = r.n_sent_ok * T_F_MS / r.t_busy;
+
+        printf(" %7.0e |    %7.4f / %7.4f    | %6.2f / %6.2f%% |  %6.2f %%\n", p, retrans_sim, theory_retrans(p), U_sim * 100.0, theory_U(p) * 100.0, (1.0 - U_sim) * 100.0);
+        printf("         | RX nhan moi = %ld, trung = %ld, bo do day = %ld\n", r.n_rx_new, r.n_rx_dup, r.n_drop_full);
     }
-
-    printf("\n=== Kiem tra ham ngau nhien va hang doi ===\n");
-
-    long n_lost = 0;
-    for (long k = 0; k < 1000000; k++) {
-        n_lost += is_lost(0.01);
-    }
-    printf("Test 1: ti le mat = %.4f %% (ky vong 1 %%)\n", n_lost / 1000000.0 * 100.0);
-
-    double sum_gap = 0.0;
-    for (long k = 0; k < 1000000; k++) {
-        sum_gap += exp_interval(LAMBDA_PER_MS);
-    }
-    printf("Test 2: khoang cach TB = %.3f ms (ky vong %.1f ms)\n", sum_gap / 1000000.0, 1.0 / LAMBDA_PER_MS);
-
-    Queue qu;
-    double t_out;
-    queue_init(&qu);
-    queue_push(&qu, 1.5);
-    queue_push(&qu, 2.5);
-    queue_push(&qu, 3.5);
-    printf("Test 3: lay ra theo thu tu:");
-    while (queue_pop(&qu, &t_out)) {
-        printf(" %.1f", t_out);
-    }
-    printf("  (ky vong 1.5 2.5 3.5)\n");
-    printf("        lay tiep khi rong -> %d (ky vong 0)\n", queue_pop(&qu, &t_out));
-
     return 0;
 }
