@@ -144,13 +144,20 @@ int main(void)
 {
     srand(SEED);
 
-    const double p_list[] = {0.0, 1e-3, 1e-2};
+    const double p_list[] = {0.0, 1e-4, 1e-3, 5e-3, 1e-2, 5e-2, 1e-1, 2e-1};
     const int n_p = (int)(sizeof(p_list) / sizeof(p_list[0]));
     const long N_PACKETS = 100000;
 
     printf("T_f = %.2f ms, T_a = %.2f ms, T = %.2f ms, timeout = %.1f ms, N = %ld goi\n\n", T_F_MS, T_A_MS, T_CYCLE_MS, TIMEOUT_MS, N_PACKETS);
     printf("    p    | Truyen lai TB (MP / LT) |   U (MP / LT)   | Overhead MP\n");
     printf("---------+-------------------------+-----------------+------------\n");
+
+    FILE *f = fopen("results/ket_qua.csv", "w");
+    if (f == NULL) {
+        printf("Khong mo duoc results/ket_qua.csv\n");
+        return 1;
+    }
+    fprintf(f, "p,U_mo_phong,U_ly_thuyet\n");
 
     for (int i = 0; i < n_p; i++) {
         double p = p_list[i];
@@ -161,6 +168,13 @@ int main(void)
 
         printf(" %7.0e |    %7.4f / %7.4f    | %6.2f / %6.2f%% |  %6.2f %%\n", p, retrans_sim, theory_retrans(p), U_sim * 100.0, theory_U(p) * 100.0, (1.0 - U_sim) * 100.0);
         printf("         | RX nhan moi = %ld, trung = %ld, bo do day = %ld\n", r.n_rx_new, r.n_rx_dup, r.n_drop_full);
+        fprintf(f, "%g,%.4f,%.4f\n", p, U_sim * 100.0, theory_U(p) * 100.0);
+    }
+    fclose(f); 
+
+    fflush(stdout);
+    if (system("python plot.py") != 0) {
+        printf("Chua ve duoc do thi (kiem tra Python va matplotlib)\n");
     }
     return 0;
 }
